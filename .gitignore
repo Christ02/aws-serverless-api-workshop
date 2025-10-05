@@ -1,0 +1,27 @@
+# AWS Credentials
+.aws/
+*.pem
+*.key
+
+# Environment variables
+.env
+.env.local
+
+# Node modules (si usas Node.js)
+node_modules/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Logs
+*.log
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
