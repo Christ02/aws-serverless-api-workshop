@@ -1,9 +1,23 @@
-# Serverless User Management API with JWT Authorization
+# Serverless Patterns Workshop - Complete Microservices Architecture
 
-A production-ready serverless API for user management operations using AWS Lambda, API Gateway, DynamoDB, and Cognito for JWT-based authentication and authorization.
+A comprehensive serverless application demonstrating advanced patterns including user management, order processing, Lambda layers, idempotency, structured logging, and custom metrics using AWS Lambda, API Gateway, DynamoDB, and Cognito.
+
+## Services Overview
+
+### 1. Users Service
+User management and JWT-based authentication system.
+
+### 2. Orders Service  
+Order processing system with advanced serverless patterns including:
+- **Lambda Layers** for code reuse
+- **Idempotency** with Powertools
+- **Structured Logging** with context
+- **Custom Metrics** for observability
+- **Business Rules** enforcement
 
 ## Architecture
 
+### Users Service
 - **API Gateway**: REST API with Lambda Token Authorizer and CloudWatch logging
 - **Lambda Functions**: User operations and JWT authorization with X-Ray tracing
 - **DynamoDB**: User data storage with pay-per-request billing
@@ -11,23 +25,44 @@ A production-ready serverless API for user management operations using AWS Lambd
 - **CloudWatch**: Comprehensive monitoring with alarms and dashboard
 - **SNS**: Alert notifications for system issues
 
+### Orders Service
+- **API Gateway**: REST API with Cognito JWT authorization
+- **Lambda Functions**: Order operations with shared utilities layer
+- **Lambda Layers**: Shared code for order retrieval across functions
+- **DynamoDB**: Order storage with composite keys and idempotency table
+- **Powertools**: Idempotency, structured logging, and custom metrics
+- **CloudWatch**: EMF metrics and structured JSON logs
+
 ## Resources
 
-### Core Services
+### Users Service
 - **UsersTable**: DynamoDB table with `userid` partition key
 - **UsersFunction**: CRUD operations handler (Python 3.10)
 - **AuthorizerFunction**: JWT validation and policy generation
 - **RestAPI**: API Gateway with token authorizer
 - **UserPool**: Cognito authentication with email-based usernames
 
+### Orders Service
+- **OrdersTable**: DynamoDB table with composite key (`userId` + `orderId`)
+- **IdempotencyTable**: DynamoDB table for idempotency tracking with TTL
+- **PyUtils Layer**: Shared utilities for order operations
+- **AddOrderFunction**: Create orders with idempotency protection
+- **GetOrderFunction**: Retrieve individual orders
+- **ListOrdersFunction**: List all orders for authenticated user
+- **EditOrderFunction**: Update orders with conditional checks
+- **CancelOrderFunction**: Cancel orders with business rule validation
+
 ### Monitoring & Observability
 - **CloudWatch Alarms**: Error and throttling detection
 - **SNS Topic**: Alert notifications
 - **Dashboard**: Real-time metrics visualization
+- **Custom Metrics**: SuccessfulOrder and OrderTotal metrics
+- **Structured Logs**: JSON logs with Lambda context
 - **Access Logs**: API Gateway request logging (30-day retention)
 
 ## API Endpoints
 
+### Users Service
 | Method | Path | Description | Authorization |
 |--------|------|-------------|---------------|
 | GET | `/users` | List all users | Admin only |
@@ -35,6 +70,15 @@ A production-ready serverless API for user management operations using AWS Lambd
 | GET | `/users/{userid}` | Get specific user | Owner or Admin |
 | PUT | `/users/{userid}` | Update user | Owner or Admin |
 | DELETE | `/users/{userid}` | Delete user | Owner or Admin |
+
+### Orders Service
+| Method | Path | Description | Business Rules |
+|--------|------|-------------|----------------|
+| POST | `/orders` | Create new order | Idempotent by orderId |
+| GET | `/orders` | List user orders | User isolation |
+| GET | `/orders/{orderId}` | Get specific order | Owner access only |
+| PUT | `/orders/{orderId}` | Update order | PLACED status only |
+| DELETE | `/orders/{orderId}` | Cancel order | PLACED + <10 minutes |
 
 ## Parameters
 
@@ -44,13 +88,21 @@ A production-ready serverless API for user management operations using AWS Lambd
 
 ## Quick Start
 
-### 1. Deploy
+### 1. Deploy Users Service
 ```bash
+cd users
 sam build
 sam deploy --guided
 ```
 
-### 2. Create Admin User
+### 2. Deploy Orders Service
+```bash
+cd ../orders
+sam build
+sam deploy --guided
+```
+
+### 3. Create Admin User
 ```bash
 # Get outputs from deployment
 USER_POOL_ID=$(aws cloudformation describe-stacks --stack-name <stack-name> --query 'Stacks[0].Outputs[?OutputKey==`UserPool`].OutputValue' --output text)
@@ -78,7 +130,7 @@ aws cognito-idp admin-set-user-password \
   --permanent
 ```
 
-### 3. Test API
+### 4. Test APIs
 ```bash
 # Get JWT token
 TOKEN=$(aws cognito-idp initiate-auth \
@@ -92,6 +144,48 @@ TOKEN=$(aws cognito-idp initiate-auth \
 API_URL=$(aws cloudformation describe-stacks --stack-name <stack-name> --query 'Stacks[0].Outputs[?OutputKey==`APIEndpoint`].OutputValue' --output text)
 curl -H "Authorization: Bearer $TOKEN" $API_URL/users
 ```
+
+### 5. Test Orders Service
+```bash
+# Set environment variables for testing
+export USERS_STACK_NAME=<users-stack-name>
+export ORDERS_STACK_NAME=<orders-stack-name>
+
+# Run orders integration tests
+cd orders
+pytest tests/integration -v
+```
+
+## Serverless Patterns Implemented
+
+### 1. Lambda Layers
+- **Shared Code**: `PyUtils` layer with `get_order()` function
+- **Code Reuse**: Used across Get, Edit, and Cancel operations
+- **Maintainability**: Single source of truth for common operations
+
+### 2. Idempotency
+- **Powertools Integration**: AWS Lambda Powertools for Python
+- **Duplicate Protection**: Prevents duplicate order creation
+- **TTL Management**: Automatic cleanup of idempotency records
+- **Event Key**: Based on `orderId` from request body
+
+### 3. Structured Logging
+- **JSON Format**: Structured logs with Lambda context
+- **Correlation**: X-Ray trace ID integration
+- **Debugging**: Order details and operation context
+- **Performance**: Cold start detection and function metrics
+
+### 4. Custom Metrics
+- **Business Metrics**: SuccessfulOrder count and OrderTotal sum
+- **EMF Format**: CloudWatch Embedded Metric Format
+- **Dashboards**: Real-time visualization capabilities
+- **Alerting**: Custom alarms on business KPIs
+
+### 5. Business Rules Enforcement
+- **Order Lifecycle**: PLACED → ACKNOWLEDGED → CANCELED states
+- **Time Windows**: 10-minute cancellation window
+- **Conditional Operations**: DynamoDB condition expressions
+- **Data Integrity**: Atomic operations and consistency
 
 ## Outputs
 
@@ -133,7 +227,9 @@ Detailed documentation available in `/docs`:
 
 ## Testing
 
+### Users Service
 ```bash
+cd users
 # Install test dependencies
 pip install -r tests/requirements.txt
 
@@ -143,3 +239,26 @@ pytest tests/unit/ -v
 # Run integration tests
 pytest tests/integration/ -v
 ```
+
+### Orders Service
+```bash
+cd orders
+# Install test dependencies
+pip install -r tests/requirements.txt
+
+# Run integration tests (8 total)
+pytest tests/integration -v
+
+# Generate metrics data
+cmd="pytest tests/integration -v"; for i in $(seq 10); do $cmd; sleep 15; done
+```
+
+### Integration Test Coverage
+1. **Authentication**: Unauthorized access validation
+2. **Order Creation**: Basic order placement with idempotency
+3. **Order Retrieval**: Individual order lookup
+4. **Order Modification**: Update existing orders
+5. **Order Cancellation**: Business rule validation
+6. **Error Handling**: Invalid state transitions
+7. **Idempotency**: Duplicate request protection
+8. **List Operations**: User order enumeration

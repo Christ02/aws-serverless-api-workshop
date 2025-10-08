@@ -1,0 +1,34 @@
+import simplejson as json
+import os
+import boto3
+from boto3.dynamodb.conditions import Key
+
+# Globals
+orders_table = os.getenv('TABLE_NAME')
+dynamodb = boto3.resource('dynamodb')
+
+def list_orders(event):
+    user_id = event['requestContext']['authorizer']['claims']['sub']
+    
+    table = dynamodb.Table(orders_table)
+    response = table.query(
+        KeyConditionExpression=Key('userId').eq(user_id)
+    )
+    
+    orders = []
+    for item in response['Items']:
+        orders.append(item['data'])
+    
+    return {"orders": orders}
+
+def lambda_handler(event, context):
+    try:
+        result = list_orders(event)
+        response = {
+            "statusCode": 200,
+            "headers": {},
+            "body": json.dumps(result)
+        }
+        return response
+    except Exception as err:
+        raise

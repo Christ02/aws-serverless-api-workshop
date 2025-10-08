@@ -1,1 +1,1 @@
-{"statusCode": 200, "body": "{\"name\": \"John Doe\", \"timestamp\": \"2025-10-05T04:35:20.663846\", \"userid\": \"b37f00a8-a1a4-11f0-a270-cb557c716767\"}", "headers": {"Content-Type": "application/json", "Access-Control-Allow-Origin": "*"}}
+{"errorMessage": "'resource'", "errorType": "KeyError", "requestId": "a1f1db6a-c7d6-4832-a8ba-dfad4243b530", "stackTrace": ["  File \"/var/task/src/api/users.py\", line 16, in lambda_handler\n    route_key = f\"{event['httpMethod']} {event['resource']}\"\n"]}

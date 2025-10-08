@@ -1,7 +1,11 @@
-# User Management API Documentation
+# Serverless APIs Documentation
 
 ## Overview
-REST API for user management with JWT authentication using AWS Cognito.
+Comprehensive REST APIs for user management and order processing with JWT authentication using AWS Cognito.
+
+## Services
+1. **Users Service**: User management and authentication
+2. **Orders Service**: Order processing with advanced serverless patterns
 
 ## Base URL
 ```
@@ -123,3 +127,238 @@ Standard AWS API Gateway limits apply.
 
 ## CORS
 API supports CORS with `Access-Control-Allow-Origin: *`
+
+---
+
+# Orders Service API
+
+## Base URL
+```
+https://{orders-api-id}.execute-api.{region}.amazonaws.com/Prod
+```
+
+## Authentication
+All endpoints require JWT token from Cognito:
+```
+Authorization: Bearer <jwt-token>
+```
+
+## Endpoints
+
+### POST /orders
+Create new order with idempotency protection
+
+**Request Body:**
+```json
+{
+  "restaurantId": 1,
+  "orderId": "550e8400-e29b-41d4-a716-446655440000",
+  "orderItems": [
+    {
+      "id": 1,
+      "name": "Spaghetti",
+      "price": 9.99,
+      "quantity": 1
+    }
+  ],
+  "totalAmount": 9.99
+}
+```
+
+**Response:**
+```json
+{
+  "orderId": "550e8400-e29b-41d4-a716-446655440000",
+  "restaurantId": 1,
+  "orderItems": [...],
+  "totalAmount": 9.99,
+  "status": "PLACED",
+  "orderTime": "2024-01-01T12:00:00Z"
+}
+```
+
+**Features:**
+- **Idempotency**: Duplicate requests with same `orderId` return cached result
+- **Validation**: Business rule enforcement
+- **Metrics**: Automatic SuccessfulOrder and OrderTotal metrics
+
+### GET /orders
+List all orders for authenticated user
+
+**Response:**
+```json
+{
+  "orders": [
+    {
+      "orderId": "550e8400-e29b-41d4-a716-446655440000",
+      "restaurantId": 1,
+      "orderItems": [...],
+      "totalAmount": 9.99,
+      "status": "PLACED",
+      "orderTime": "2024-01-01T12:00:00Z"
+    }
+  ]
+}
+```
+
+### GET /orders/{orderId}
+Get specific order
+
+**Parameters:**
+- `orderId` (path): Order ID
+
+**Response:**
+```json
+{
+  "orderId": "550e8400-e29b-41d4-a716-446655440000",
+  "restaurantId": 1,
+  "orderItems": [...],
+  "totalAmount": 9.99,
+  "status": "PLACED",
+  "orderTime": "2024-01-01T12:00:00Z"
+}
+```
+
+**Authorization**: User can only access their own orders
+
+### PUT /orders/{orderId}
+Update existing order
+
+**Parameters:**
+- `orderId` (path): Order ID
+
+**Request Body:**
+```json
+{
+  "restaurantId": 1,
+  "orderItems": [
+    {
+      "id": 1,
+      "name": "Spaghetti",
+      "price": 9.99,
+      "quantity": 2
+    }
+  ],
+  "totalAmount": 19.98,
+  "status": "PLACED",
+  "orderTime": "2024-01-01T12:00:00Z"
+}
+```
+
+**Business Rules:**
+- Only orders with status "PLACED" can be modified
+- Order must belong to authenticated user
+
+### DELETE /orders/{orderId}
+Cancel order
+
+**Parameters:**
+- `orderId` (path): Order ID
+
+**Response:**
+```json
+{
+  "orderId": "550e8400-e29b-41d4-a716-446655440000",
+  "status": "CANCELED",
+  ...
+}
+```
+
+**Business Rules:**
+- Only orders with status "PLACED" can be cancelled
+- Order must be created within last 10 minutes
+- Order must belong to authenticated user
+
+## Order Status Lifecycle
+
+```
+PLACED ──────┐
+  │          │
+  │          ▼
+  │      CANCELED
+  │
+  ▼
+ACKNOWLEDGED
+```
+
+- **PLACED**: Initial state, can be edited or cancelled
+- **ACKNOWLEDGED**: Restaurant confirmed, no modifications allowed
+- **CANCELED**: Customer cancelled within time window
+
+## Error Responses
+
+### 400 Bad Request - Business Rule Violation
+```json
+{
+  "statusCode": 400,
+  "body": "Order 123 cannot be cancelled. Make sure the status of this order is PLACED and it was created less than 10 minutes ago."
+}
+```
+
+### 403 Forbidden - Authorization Error
+```json
+{
+  "message": "Forbidden"
+}
+```
+
+### 404 Not Found - Order Not Found
+```json
+{
+  "Error": "Order not found"
+}
+```
+
+## Idempotency
+
+### How It Works
+1. Client sends request with `orderId` in body
+2. System calculates idempotency key from `orderId`
+3. If key exists: Returns cached result
+4. If key doesn't exist: Processes request and caches result
+5. TTL: 1 hour automatic cleanup
+
+### Benefits
+- **Retry Safety**: Safe to retry failed requests
+- **Duplicate Protection**: Prevents duplicate orders
+- **Performance**: Cached responses for duplicates
+
+## Observability Features
+
+### Structured Logging
+- **Format**: JSON with Lambda context
+- **Correlation**: X-Ray trace ID
+- **Business Data**: Order details for debugging
+
+### Custom Metrics
+- **SuccessfulOrder**: Count of completed orders
+- **OrderTotal**: Sum of order values
+- **Namespace**: ServerlessWorkshop
+- **Format**: CloudWatch EMF
+
+### Example Log Entry
+```json
+{
+  "level": "INFO",
+  "location": "add_order:28",
+  "message": {
+    "operation": "add_order",
+    "order_details": {
+      "orderId": "550e8400-e29b-41d4-a716-446655440000",
+      "totalAmount": 9.99
+    }
+  },
+  "timestamp": "2024-01-01T12:00:00Z",
+  "service": "orders",
+  "xray_trace_id": "1-6439bb1c-76fac8201f182251609e6e90"
+}
+```
+
+## Rate Limits
+Standard AWS API Gateway limits apply.
+
+## Security
+- **Authentication**: Cognito JWT tokens
+- **Authorization**: User isolation via partition keys
+- **Validation**: Input validation and business rules
+- **Least Privilege**: Minimal IAM permissions
