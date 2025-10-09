@@ -1,7 +1,7 @@
 # Architecture Documentation
 
 ## System Overview
-Comprehensive serverless microservices architecture demonstrating advanced patterns including user management, order processing, Lambda layers, idempotency, structured logging, and custom metrics using AWS managed services.
+Comprehensive serverless microservices architecture demonstrating advanced patterns including user management, order processing, asynchronous invocations, Lambda layers, idempotency, structured logging, and custom metrics using AWS managed services.
 
 ## Architecture Diagram
 ```
@@ -52,6 +52,25 @@ Comprehensive serverless microservices architecture demonstrating advanced patte
 │ CloudWatch  │◀───│ Powertools   │───▶│   X-Ray     │
 │ Metrics/EMF │    │Logger/Metrics│    │  Tracing    │
 └─────────────┘    └──────────────┘    └─────────────┘
+
+                 USERPROFILE SERVICE
+┌─────────────┐    ┌──────────────┐    ┌─────────────┐
+│   Client    │───▶│ API Gateway  │───▶│   Cognito   │
+└─────────────┘    └──────────────┘    │ Authorizer  │
+                           │            └─────────────┘
+              ┌────────────┼────────────┐
+              ▼            ▼            ▼
+      ┌──────────┐ ┌──────────┐ ┌──────────┐
+      │EventBridge│ │   SQS    │ │  Lambda  │
+      │   Bus    │ │  Queue   │ │  (GET)   │
+      └──────────┘ └──────────┘ └──────────┘
+              │            │            │
+      ┌───────┼────────┐   │            │
+      ▼       ▼        ▼   ▼            ▼
+  ┌────┐  ┌────┐  ┌────┐ ┌────┐   ┌────────┐
+  │Add │  │Edit│  │Del │ │Proc│   │DynamoDB│
+  │Addr│  │Addr│  │Addr│ │Fav │   │ Tables │
+  └────┘  └────┘  └────┘ └────┘   └────────┘
 ```
 
 ## Components
@@ -122,6 +141,41 @@ Comprehensive serverless microservices architecture demonstrating advanced patte
 - **Functions**: get_order() for consistent data retrieval
 - **Used By**: Get, Edit, Cancel order functions
 
+#### UserProfile Service Functions
+
+##### AddUserAddressFunction
+- **Runtime**: Python 3.10
+- **Purpose**: Process address.added events from EventBridge
+- **Trigger**: EventBridge rule
+- **Storage**: DynamoDB UserAddressesTable
+
+##### EditUserAddressFunction
+- **Runtime**: Python 3.10
+- **Purpose**: Process address.updated events from EventBridge
+- **Trigger**: EventBridge rule
+- **Features**: Dynamic field updates
+
+##### DeleteUserAddressFunction
+- **Runtime**: Python 3.10
+- **Purpose**: Process address.deleted events from EventBridge
+- **Trigger**: EventBridge rule
+
+##### ListUserAddressesFunction
+- **Runtime**: Python 3.10
+- **Purpose**: Synchronous query for user addresses
+- **Trigger**: API Gateway GET /address
+
+##### ProcessFavoritesQueueFunction
+- **Runtime**: Python 3.10
+- **Purpose**: Process favorite commands from SQS
+- **Trigger**: SQS FavoriteRestaurantsQueue
+- **Commands**: AddFavorite, DeleteFavorite
+
+##### ListUserFavoritesFunction
+- **Runtime**: Python 3.10
+- **Purpose**: Synchronous query for user favorites
+- **Trigger**: API Gateway GET /favorite
+
 ### DynamoDB Tables
 
 #### Users Table
@@ -144,6 +198,20 @@ Comprehensive serverless microservices architecture demonstrating advanced patte
 - **Purpose**: Powertools idempotency tracking
 - **Billing**: Pay-per-request
 
+#### UserAddressesTable
+- **Name**: `{StackName}-UserAddresses`
+- **Partition Key**: `user_id` (String)
+- **Sort Key**: `address_id` (String)
+- **Billing**: Pay-per-request
+- **Purpose**: Store user addresses
+
+#### FavoritesTable
+- **Name**: `{StackName}-Favorites`
+- **Partition Key**: `user_id` (String)
+- **Sort Key**: `restaurant_id` (String)
+- **Billing**: Pay-per-request
+- **Purpose**: Store favorite restaurants
+
 ### Cognito User Pool
 - **Authentication**: Email-based usernames
 - **Features**:
@@ -151,6 +219,18 @@ Comprehensive serverless microservices architecture demonstrating advanced patte
   - Email verification
   - Custom attributes support
   - Admin group management
+
+### EventBridge
+- **Custom Event Bus**: AddressBus
+- **Event Types**: address.added, address.updated, address.deleted
+- **Source**: customer-profile
+- **Rules**: 3 rules routing to Lambda functions
+
+### SQS
+- **Queue**: FavoriteRestaurantsQueue
+- **Visibility Timeout**: 30 seconds
+- **Message Attributes**: CommandName, UserId
+- **Commands**: AddFavorite, DeleteFavorite
 
 ## Security Model
 
@@ -191,30 +271,46 @@ Comprehensive serverless microservices architecture demonstrating advanced patte
 
 ## Serverless Patterns
 
-### 1. Lambda Layers
+### 1. Asynchronous Invocation Patterns
+
+#### EventBridge Pattern (Address Management)
+- **Flow**: API Gateway → EventBridge → Lambda → DynamoDB
+- **Integration**: Direct API Gateway to EventBridge (no Lambda proxy)
+- **VTL Templates**: Request transformation in API Gateway
+- **Event Bus**: Custom AddressBus for address events
+- **Benefits**: Event-driven, multiple subscribers, event sourcing
+
+#### SQS Pattern (Favorites Management)
+- **Flow**: API Gateway → SQS → Lambda → DynamoDB
+- **Integration**: Direct API Gateway to SQS (no Lambda proxy)
+- **VTL Templates**: Form-encoded messages with attributes
+- **Queue**: FavoriteRestaurantsQueue for command processing
+- **Benefits**: Decoupling, buffering, automatic retries
+
+### 2. Lambda Layers
 - **Code Reuse**: Shared utilities across multiple functions
 - **Maintainability**: Single source of truth for common operations
 - **Deployment**: Versioned layers with compatibility runtime
 
-### 2. Idempotency
+### 3. Idempotency
 - **Implementation**: AWS Lambda Powertools
 - **Storage**: DynamoDB with TTL
 - **Key Strategy**: Based on request payload (orderId)
 - **Benefits**: Duplicate request protection, retry safety
 
-### 3. Structured Logging
+### 4. Structured Logging
 - **Format**: JSON with Lambda context
 - **Correlation**: X-Ray trace ID integration
 - **Context**: Function name, memory, cold start detection
 - **Business Data**: Order details for troubleshooting
 
-### 4. Custom Metrics
+### 5. Custom Metrics
 - **Format**: CloudWatch Embedded Metric Format (EMF)
 - **Metrics**: SuccessfulOrder count, OrderTotal sum
 - **Namespace**: ServerlessWorkshop
 - **Benefits**: Real-time dashboards and alerting
 
-### 5. Business Rules Enforcement
+### 6. Business Rules Enforcement
 - **Conditional Operations**: DynamoDB condition expressions
 - **State Management**: Order lifecycle validation
 - **Time Windows**: Business rule enforcement (10-minute cancellation)

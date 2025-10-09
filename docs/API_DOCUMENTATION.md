@@ -1,11 +1,12 @@
 # Serverless APIs Documentation
 
 ## Overview
-Comprehensive REST APIs for user management and order processing with JWT authentication using AWS Cognito.
+Comprehensive REST APIs for user management, order processing, and user profiles with JWT authentication using AWS Cognito.
 
 ## Services
 1. **Users Service**: User management and authentication
 2. **Orders Service**: Order processing with advanced serverless patterns
+3. **UserProfile Service**: Asynchronous address and favorites management
 
 ## Base URL
 ```
@@ -362,3 +363,232 @@ Standard AWS API Gateway limits apply.
 - **Authorization**: User isolation via partition keys
 - **Validation**: Input validation and business rules
 - **Least Privilege**: Minimal IAM permissions
+
+---
+
+# UserProfile Service API
+
+## Base URL
+```
+https://{userprofile-api-id}.execute-api.{region}.amazonaws.com/Prod
+```
+
+## Authentication
+All endpoints require JWT token from Cognito:
+```
+Authorization: Bearer <jwt-token>
+```
+
+## Address Management Endpoints
+
+### POST /address
+Add new address (EventBridge async pattern)
+
+**Request Body:**
+```json
+{
+  "street": "123 Main St",
+  "city": "San Francisco",
+  "state": "CA",
+  "zipCode": "94102",
+  "country": "USA"
+}
+```
+
+**Response:**
+```json
+{}
+```
+
+**Features:**
+- **Asynchronous**: Direct API Gateway to EventBridge integration
+- **Event-Driven**: Publishes `address.added` event
+- **VTL Template**: Request transformation without Lambda proxy
+- **User Context**: Automatically includes userId from JWT
+
+### GET /address
+List all addresses for authenticated user
+
+**Response:**
+```json
+{
+  "addresses": [
+    {
+      "address_id": "550e8400-e29b-41d4-a716-446655440000",
+      "user_id": "user-123",
+      "street": "123 Main St",
+      "city": "San Francisco",
+      "state": "CA",
+      "zipCode": "94102",
+      "country": "USA"
+    }
+  ]
+}
+```
+
+**Features:**
+- **Synchronous**: Lambda function query
+- **User Isolation**: Only returns addresses for authenticated user
+
+### PUT /address/{addressId}
+Update existing address (EventBridge async pattern)
+
+**Parameters:**
+- `addressId` (path): Address ID
+
+**Request Body:**
+```json
+{
+  "street": "456 Oak Ave",
+  "city": "Los Angeles",
+  "state": "CA",
+  "zipCode": "90001",
+  "country": "USA"
+}
+```
+
+**Response:**
+```json
+{}
+```
+
+**Features:**
+- **Asynchronous**: Direct API Gateway to EventBridge integration
+- **Event-Driven**: Publishes `address.updated` event
+- **Dynamic Updates**: Only updates provided fields
+
+### DELETE /address/{addressId}
+Delete address (EventBridge async pattern)
+
+**Parameters:**
+- `addressId` (path): Address ID
+
+**Response:**
+```json
+{}
+```
+
+**Features:**
+- **Asynchronous**: Direct API Gateway to EventBridge integration
+- **Event-Driven**: Publishes `address.deleted` event
+
+## Favorites Management Endpoints
+
+### POST /favorite
+Add favorite restaurant (SQS async pattern)
+
+**Request Body:**
+```json
+{
+  "restaurantId": "rest-123"
+}
+```
+
+**Response:**
+```json
+{}
+```
+
+**Features:**
+- **Asynchronous**: Direct API Gateway to SQS integration
+- **Queue-Based**: Command sent to SQS queue
+- **VTL Template**: Form-encoded message with attributes
+- **Message Attributes**: CommandName=AddFavorite, UserId from JWT
+
+### GET /favorite
+List all favorite restaurants for authenticated user
+
+**Response:**
+```json
+{
+  "favorites": [
+    {
+      "restaurant_id": "rest-123",
+      "user_id": "user-123"
+    }
+  ]
+}
+```
+
+**Features:**
+- **Synchronous**: Lambda function query
+- **User Isolation**: Only returns favorites for authenticated user
+
+### DELETE /favorite/{restaurantId}
+Remove favorite restaurant (SQS async pattern)
+
+**Parameters:**
+- `restaurantId` (path): Restaurant ID
+
+**Response:**
+```json
+{}
+```
+
+**Features:**
+- **Asynchronous**: Direct API Gateway to SQS integration
+- **Queue-Based**: Command sent to SQS queue
+- **Message Attributes**: CommandName=DeleteFavorite, UserId from JWT
+
+## Asynchronous Patterns
+
+### EventBridge Pattern (Addresses)
+- **Integration**: API Gateway → EventBridge → Lambda
+- **Event Bus**: Custom AddressBus
+- **Event Types**: address.added, address.updated, address.deleted
+- **Benefits**: Event-driven, multiple subscribers, event sourcing
+
+### SQS Pattern (Favorites)
+- **Integration**: API Gateway → SQS → Lambda
+- **Queue**: FavoriteRestaurantsQueue
+- **Commands**: AddFavorite, DeleteFavorite
+- **Benefits**: Decoupling, buffering, retry logic
+
+## VTL Templates
+
+### EventBridge Template Example
+```velocity
+#set($context.requestOverride.header.X-Amz-Target = "AWSEvents.PutEvents")
+#set($context.requestOverride.header.Content-Type = "application/x-amz-json-1.1")
+#set($inputRoot = $input.path("$"))
+{ "Entries": [{
+  "Detail": "{...fields..., \"userId\": \"$context.authorizer.claims.sub\"}",
+  "DetailType": "address.added",
+  "EventBusName": "AddressBus",
+  "Source": "customer-profile"
+}]}
+```
+
+### SQS Template Example
+```velocity
+Action=SendMessage&MessageBody=$inputRoot.get('restaurantId')&MessageAttributes.1.Name=CommandName&MessageAttributes.1.Value.StringValue=AddFavorite&MessageAttributes.2.Name=UserId&MessageAttributes.2.Value.StringValue=$context.authorizer.claims.sub
+```
+
+## Error Responses
+
+### 400 Bad Request - Validation Error
+```json
+{
+  "message": "Invalid request body"
+}
+```
+
+### 401 Unauthorized
+```json
+{
+  "message": "Unauthorized"
+}
+```
+
+## Processing Time
+- **Synchronous (GET)**: Immediate response
+- **Asynchronous (POST/PUT/DELETE)**: 1-2 seconds processing delay
+
+## Rate Limits
+Standard AWS API Gateway limits apply.
+
+## Security
+- **Authentication**: Cognito JWT tokens
+- **Authorization**: User isolation via userId from JWT claims
+- **Validation**: API Gateway request validation
+- **IAM Roles**: Direct integrations use service roles
