@@ -15,6 +15,13 @@ Order processing system with advanced serverless patterns including:
 - **Custom Metrics** for observability
 - **Business Rules** enforcement
 
+### 3. UserProfile Service
+Asynchronous user profile management with event-driven and queue-based patterns:
+- **EventBridge** for address management
+- **SQS** for favorite restaurants
+- **API Gateway** direct integrations
+- **VTL Templates** for request transformation
+
 ## Architecture
 
 ### Users Service
@@ -32,6 +39,14 @@ Order processing system with advanced serverless patterns including:
 - **DynamoDB**: Order storage with composite keys and idempotency table
 - **Powertools**: Idempotency, structured logging, and custom metrics
 - **CloudWatch**: EMF metrics and structured JSON logs
+
+### UserProfile Service
+- **API Gateway**: REST API with direct EventBridge and SQS integrations
+- **EventBridge**: Custom event bus for address events
+- **SQS**: Queue for favorite restaurant commands
+- **Lambda Functions**: Event processors and query handlers
+- **DynamoDB**: Address and favorites storage
+- **VTL Templates**: Request transformation in API Gateway
 
 ## Resources
 
@@ -80,6 +95,17 @@ Order processing system with advanced serverless patterns including:
 | PUT | `/orders/{orderId}` | Update order | PLACED status only |
 | DELETE | `/orders/{orderId}` | Cancel order | PLACED + <10 minutes |
 
+### UserProfile Service
+| Method | Path | Description | Pattern |
+|--------|------|-------------|----------|
+| POST | `/address` | Add address | EventBridge async |
+| GET | `/address` | List addresses | Lambda sync |
+| PUT | `/address/{id}` | Update address | EventBridge async |
+| DELETE | `/address/{id}` | Delete address | EventBridge async |
+| POST | `/favorite` | Add favorite | SQS async |
+| GET | `/favorite` | List favorites | Lambda sync |
+| DELETE | `/favorite/{id}` | Remove favorite | SQS async |
+
 ## Parameters
 
 | Parameter | Description | Default |
@@ -102,7 +128,14 @@ sam build
 sam deploy --guided
 ```
 
-### 3. Create Admin User
+### 3. Deploy UserProfile Service
+```bash
+cd ../userprofile
+sam build
+sam deploy --parameter-overrides UserPool=<user-pool-id>
+```
+
+### 4. Create Admin User
 ```bash
 # Get outputs from deployment
 USER_POOL_ID=$(aws cloudformation describe-stacks --stack-name <stack-name> --query 'Stacks[0].Outputs[?OutputKey==`UserPool`].OutputValue' --output text)
@@ -130,7 +163,7 @@ aws cognito-idp admin-set-user-password \
   --permanent
 ```
 
-### 4. Test APIs
+### 5. Test APIs
 ```bash
 # Get JWT token
 TOKEN=$(aws cognito-idp initiate-auth \
@@ -145,7 +178,7 @@ API_URL=$(aws cloudformation describe-stacks --stack-name <stack-name> --query '
 curl -H "Authorization: Bearer $TOKEN" $API_URL/users
 ```
 
-### 5. Test Orders Service
+### 6. Test Services
 ```bash
 # Set environment variables for testing
 export USERS_STACK_NAME=<users-stack-name>
@@ -153,6 +186,12 @@ export ORDERS_STACK_NAME=<orders-stack-name>
 
 # Run orders integration tests
 cd orders
+pytest tests/integration -v
+
+# Run userprofile integration tests
+cd ../userprofile
+export USERS_STACK_NAME=<users-stack-name>
+export USERPROFILE_STACK_NAME=<userprofile-stack-name>
 pytest tests/integration -v
 ```
 
@@ -186,6 +225,13 @@ pytest tests/integration -v
 - **Time Windows**: 10-minute cancellation window
 - **Conditional Operations**: DynamoDB condition expressions
 - **Data Integrity**: Atomic operations and consistency
+
+### 6. Asynchronous Patterns (Module 4)
+- **EventBridge Integration**: Direct API Gateway to EventBridge for event-driven architecture
+- **SQS Integration**: Direct API Gateway to SQS for queue-based processing
+- **VTL Templates**: Request transformation without Lambda proxy
+- **Event Sourcing**: Address changes as events with multiple subscribers
+- **Command Queue**: Favorite operations as commands in SQS
 
 ## Outputs
 
@@ -253,7 +299,23 @@ pytest tests/integration -v
 cmd="pytest tests/integration -v"; for i in $(seq 10); do $cmd; sleep 15; done
 ```
 
+### UserProfile Service
+```bash
+cd userprofile
+# Install test dependencies
+pip install -r tests/requirements.txt
+
+# Set environment variables
+export USERS_STACK_NAME=ws-serverless-patterns-users
+export USERPROFILE_STACK_NAME=ws-serverless-patterns-userprofile
+
+# Run integration tests (7 total)
+pytest tests/integration -v
+```
+
 ### Integration Test Coverage
+
+**Orders Service (8 tests)**
 1. **Authentication**: Unauthorized access validation
 2. **Order Creation**: Basic order placement with idempotency
 3. **Order Retrieval**: Individual order lookup
@@ -262,3 +324,12 @@ cmd="pytest tests/integration -v"; for i in $(seq 10); do $cmd; sleep 15; done
 6. **Error Handling**: Invalid state transitions
 7. **Idempotency**: Duplicate request protection
 8. **List Operations**: User order enumeration
+
+**UserProfile Service (7 tests)**
+1. **Authentication**: Unauthorized access validation
+2. **Address Validation**: Invalid field detection
+3. **Address Creation**: EventBridge async processing
+4. **Address Update**: Event-driven updates
+5. **Address Deletion**: Event-driven deletion
+6. **Favorite Addition**: SQS queue processing
+7. **Favorite Removal**: SQS command handling
